@@ -569,7 +569,20 @@ def _run_tool(
     tool_calls, resolved_tools, error_messages = _resolve_tool_calls(
         messages_with_tool_calls, tools_with_names, raise_on_failure=raise_on_failure
     )
+    stream_index = 0
+    if streaming_callback is not None:
+        for message in error_messages:
+            streaming_callback(
+                _create_tool_result_streaming_chunk(message, message.tool_call_results[0].origin, stream_index)
+            )
+            stream_index += 1
+
+    final_chunk = StreamingChunk(
+        content="", finish_reason="tool_call_results", meta={"finish_reason": "tool_call_results"}
+    )
     if not tool_calls:
+        if error_messages and streaming_callback is not None:
+            streaming_callback(final_chunk)
         return error_messages, state
 
     # Group the calls into batches that honor read-after-write dependencies on State (see `_schedule_tool_calls`).
@@ -578,7 +591,6 @@ def _run_tool(
     # Results are indexed by call position so the returned messages stay in call order, even though batches may
     # execute the calls in a different order.
     results: list[ChatMessage | None] = [None] * len(tool_calls)
-    stream_index = 0
 
     # Resolved once, before any tool runs, so all per-call spans of this step become siblings under the same parent.
     parent_span = tracing.tracer.current_span()
@@ -624,9 +636,7 @@ def _run_tool(
 
     # We emit a final empty chunk with finish_reason "tool_call_results" to signal the end of the tool results stream.
     if tool_messages and streaming_callback is not None:
-        streaming_callback(
-            StreamingChunk(content="", finish_reason="tool_call_results", meta={"finish_reason": "tool_call_results"})
-        )
+        streaming_callback(final_chunk)
 
     return tool_messages, state
 
@@ -662,7 +672,21 @@ async def _run_tool_async(
     tool_calls, resolved_tools, error_messages = _resolve_tool_calls(
         messages_with_tool_calls, tools_with_names, raise_on_failure=raise_on_failure
     )
+    stream_index = 0
+    if streaming_callback is not None:
+        for message in error_messages:
+            await _invoke_streaming_callback(
+                streaming_callback,
+                _create_tool_result_streaming_chunk(message, message.tool_call_results[0].origin, stream_index),
+            )
+            stream_index += 1
+
+    final_chunk = StreamingChunk(
+        content="", finish_reason="tool_call_results", meta={"finish_reason": "tool_call_results"}
+    )
     if not tool_calls:
+        if error_messages and streaming_callback is not None:
+            await _invoke_streaming_callback(streaming_callback, final_chunk)
         return error_messages, state
 
     # Group the calls into batches that honor read-after-write dependencies on State (see `_schedule_tool_calls`).
@@ -671,7 +695,6 @@ async def _run_tool_async(
     # Results are indexed by call position so the returned messages stay in call order, even though batches may
     # execute the calls in a different order.
     results: list[ChatMessage | None] = [None] * len(tool_calls)
-    stream_index = 0
 
     # `max_workers` + Semaphore bounds concurrency for both sync and async tool calls async tools are awaited directly,
     # and sync tools are dispatched to a worker thread inside `Tool.invoke_async`.
@@ -725,9 +748,6 @@ async def _run_tool_async(
 
     # We emit a final empty chunk with finish_reason "tool_call_results" to signal the end of the tool results stream.
     if tool_messages and streaming_callback is not None:
-        await _invoke_streaming_callback(
-            streaming_callback,
-            StreamingChunk(content="", finish_reason="tool_call_results", meta={"finish_reason": "tool_call_results"}),
-        )
+        await _invoke_streaming_callback(streaming_callback, final_chunk)
 
     return tool_messages, state

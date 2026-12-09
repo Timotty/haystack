@@ -1,0 +1,5 @@
+---
+fixes:
+  - |
+    Agent streaming callbacks now receive error results for unknown tools.
+    They also receive the end-of-tool-results chunk when all requested tools are unknown.

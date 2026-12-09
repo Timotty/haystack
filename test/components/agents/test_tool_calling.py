@@ -302,6 +302,112 @@ class TestRunTool:
         assert final_chunk.meta["finish_reason"] == "tool_call_results"
         assert final_chunk.content == ""
 
+    def test_run_with_streaming_callback_unknown_tool(self, weather_tool):
+        streaming_chunks: list[StreamingChunk] = []
+        tool_call = ToolCall(tool_name="non_existent_tool", arguments={})
+        message = ChatMessage.from_assistant(tool_calls=[tool_call])
+
+        tool_messages, _ = _run_tool(
+            messages=[message],
+            state=State(schema={}),
+            tools=[weather_tool],
+            raise_on_failure=False,
+            streaming_callback=streaming_chunks.append,
+        )
+
+        assert len(tool_messages) == 1
+        assert len(streaming_chunks) == 2
+        error_chunk, final_chunk = streaming_chunks
+        assert error_chunk.index == 0
+        assert error_chunk.tool_call_result == tool_messages[0].tool_call_result
+        assert isinstance(error_chunk.tool_call_result, ToolCallResult)
+        assert error_chunk.tool_call_result.error
+        assert final_chunk.finish_reason == "tool_call_results"
+        assert final_chunk.content == ""
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_streaming_callback_unknown_tool(self, weather_tool):
+        streaming_chunks = []
+
+        async def streaming_callback(chunk: StreamingChunk) -> None:
+            streaming_chunks.append(chunk)
+
+        tool_call = ToolCall(tool_name="non_existent_tool", arguments={})
+        message = ChatMessage.from_assistant(tool_calls=[tool_call])
+
+        tool_messages, _ = await _run_tool_async(
+            messages=[message],
+            state=State(schema={}),
+            tools=[weather_tool],
+            raise_on_failure=False,
+            streaming_callback=streaming_callback,
+        )
+
+        assert len(tool_messages) == 1
+        assert len(streaming_chunks) == 2
+        error_chunk, final_chunk = streaming_chunks
+        assert error_chunk.index == 0
+        assert error_chunk.tool_call_result == tool_messages[0].tool_call_result
+        assert isinstance(error_chunk.tool_call_result, ToolCallResult)
+        assert error_chunk.tool_call_result.error
+        assert final_chunk.finish_reason == "tool_call_results"
+        assert final_chunk.content == ""
+
+    def test_run_with_streaming_callback_known_and_unknown_tools(self, weather_tool):
+        streaming_chunks: list[StreamingChunk] = []
+        unknown_tool_call = ToolCall(tool_name="non_existent_tool", arguments={})
+        tool_call = ToolCall(tool_name="weather_tool", arguments={"location": "Berlin"})
+        message = ChatMessage.from_assistant(tool_calls=[unknown_tool_call, tool_call])
+
+        tool_messages, _ = _run_tool(
+            messages=[message],
+            state=State(schema={}),
+            tools=[weather_tool],
+            raise_on_failure=False,
+            streaming_callback=streaming_chunks.append,
+        )
+
+        assert [message.tool_call_results[0].origin for message in tool_messages] == [unknown_tool_call, tool_call]
+        assert len(streaming_chunks) == 3
+        error_chunk, result_chunk, final_chunk = streaming_chunks
+        assert [error_chunk.index, result_chunk.index] == [0, 1]
+        assert isinstance(error_chunk.tool_call_result, ToolCallResult)
+        assert error_chunk.tool_call_result.error
+        assert isinstance(result_chunk.tool_call_result, ToolCallResult)
+        assert not result_chunk.tool_call_result.error
+        assert final_chunk.finish_reason == "tool_call_results"
+        assert sum(chunk.finish_reason == "tool_call_results" for chunk in streaming_chunks) == 1
+
+    @pytest.mark.asyncio
+    async def test_run_async_with_streaming_callback_known_and_unknown_tools(self, weather_tool):
+        streaming_chunks = []
+
+        async def streaming_callback(chunk: StreamingChunk) -> None:
+            streaming_chunks.append(chunk)
+
+        unknown_tool_call = ToolCall(tool_name="non_existent_tool", arguments={})
+        tool_call = ToolCall(tool_name="weather_tool", arguments={"location": "Berlin"})
+        message = ChatMessage.from_assistant(tool_calls=[unknown_tool_call, tool_call])
+
+        tool_messages, _ = await _run_tool_async(
+            messages=[message],
+            state=State(schema={}),
+            tools=[weather_tool],
+            raise_on_failure=False,
+            streaming_callback=streaming_callback,
+        )
+
+        assert [message.tool_call_results[0].origin for message in tool_messages] == [unknown_tool_call, tool_call]
+        assert len(streaming_chunks) == 3
+        error_chunk, result_chunk, final_chunk = streaming_chunks
+        assert [error_chunk.index, result_chunk.index] == [0, 1]
+        assert isinstance(error_chunk.tool_call_result, ToolCallResult)
+        assert error_chunk.tool_call_result.error
+        assert isinstance(result_chunk.tool_call_result, ToolCallResult)
+        assert not result_chunk.tool_call_result.error
+        assert final_chunk.finish_reason == "tool_call_results"
+        assert sum(chunk.finish_reason == "tool_call_results" for chunk in streaming_chunks) == 1
+
     def test_enable_streaming_callback_passthrough(self, monkeypatch):
         monkeypatch.setenv("OPENAI_API_KEY", "test-key")
         llm_tool = ComponentTool(
